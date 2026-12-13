@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>กรอกยอดไลฟ์</title>
+<!--
+  ฟอร์มกรอกยอดไลฟ์ (เปิดจากปุ่ม "กรอกยอด" ในกลุ่ม LINE)
+  แก้ 2 บรรทัดใน CONFIG ด้านล่างก่อนอัปโหลด:
+    LIFF_ID  = LIFF ID จาก LINE Developers (ช่อง LINE Login แท็บ LIFF)
+    GAS_URL  = ลิงก์เว็บแอป Apps Script ตัวเดียวกับที่ใส่เป็น Webhook (ลงท้ายด้วย /exec)
+  ไฟล์นี้ไม่มีรหัสลับ เปิดเป็นสาธารณะได้ ระบบเช็กว่าใครกรอกผ่าน LINE ทุกครั้ง
+-->
+<script>
+const CONFIG = {
+  LIFF_ID: '2013158705-tNobsUfZ',
+  GAS_URL: 'https://script.google.com/macros/s/AKfycbxFjoXc8H2yarGces0ctFK7nSw1cWdvu6Q6I6muMFd7iLdJ7U5wbsqeKyHNmr9u6CE/exec',
+};
+</script>
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Sukhumvit Set", "Noto Sans Thai", Tahoma, sans-serif;
+         background: #f5f6f7; color: #1f1f1f; font-size: 17px; }
+  .wrap { max-width: 480px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 12px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .muted { color: #666; font-size: 14px; }
+  .who { font-size: 18px; font-weight: 600; }
+  label { display: block; font-weight: 600; margin: 14px 0 6px; }
+  input[type=text] { width: 100%; font-size: 24px; padding: 12px 14px; border: 1.5px solid #ccc;
+          border-radius: 10px; }
+  input[type=text]:focus { outline: none; border-color: #06C755; }
+  .hint { font-size: 13px; color: #888; margin-top: 4px; }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 16px; }
+  .row input { width: 22px; height: 22px; }
+  .mode { display: flex; gap: 8px; margin-top: 4px; }
+  .mode button { flex: 1; padding: 10px; border-radius: 10px; border: 1.5px solid #ccc; background: #fff;
+          font-size: 15px; }
+  .mode button.on { border-color: #06C755; background: #e9f9ef; font-weight: 600; }
+  .submit { width: 100%; margin-top: 18px; padding: 15px; font-size: 19px; font-weight: 700; color: #fff;
+          background: #06C755; border: 0; border-radius: 12px; }
+  .submit:disabled { background: #9adbb5; }
+  .msg { white-space: pre-line; line-height: 1.5; }
+  .ok { border-left: 5px solid #06C755; }
+  .err { border-left: 5px solid #e53935; }
+  .ghost { width: 100%; margin-top: 10px; padding: 12px; font-size: 16px; background: #fff;
+          border: 1.5px solid #ccc; border-radius: 12px; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>กรอกยอดไลฟ์</h1>
+    <div id="who" class="muted">กำลังโหลด…</div>
+    <div id="last" class="muted"></div>
+    <div id="today" class="muted"></div>
+  </div>
+
+  <div id="formCard" class="card hide">
+    <div class="mode">
+      <button type="button" id="mNew" class="on">ส่งรายงานใหม่</button>
+      <button type="button" id="mEdit">แก้รายงานล่าสุด</button>
+    </div>
+    <label for="sales">ยอดขาย ณ ตอนนี้ (บาท)</label>
+    <input id="sales" type="text" inputmode="decimal" autocomplete="off" placeholder="เช่น 15200">
+    <label for="ads">ค่า Ads ณ ตอนนี้ (บาท)</label>
+    <input id="ads" type="text" inputmode="decimal" autocomplete="off" placeholder="เช่น 850">
+    <label for="orders">ออเดอร์ ณ ตอนนี้</label>
+    <input id="orders" type="text" inputmode="numeric" autocomplete="off" placeholder="เช่น 32">
+    <div id="newLiveRow" class="row">
+      <input id="newLive" type="checkbox">
+      <label for="newLive" style="margin:0;font-weight:400">เพิ่งเริ่มไลฟ์รอบใหม่ (ค่า Ads เริ่มนับใหม่)</label>
+    </div>
+    <button id="send" class="submit" type="button">ส่งยอด</button>
+  </div>
+
+  <div id="result" class="card msg hide"></div>
+  <button id="again" class="ghost hide" type="button">กรอกอีกครั้ง</button>
+  <button id="close" class="ghost hide" type="button">ปิดหน้านี้</button>
+</div>
+
+<script>
+let idToken = '';
+let mode = 'report';
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+function show(el, on) { el.classList.toggle('hide', !on); }
+
+function showResult(text, ok) {
+  const r = $('result');
+  r.textContent = text;
+  r.className = 'card msg ' + (ok ? 'ok' : 'err');
+}
+
+async function api(payload) {
+  const res = await fetch(CONFIG.GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // ไม่ต้องขออนุญาต CORS ล่วงหน้า
+    body: JSON.stringify(Object.assign({ idToken: idToken }, payload)),
+  });
+  return res.json();
+}
+
+function render(st) {
+  $('who').innerHTML = '';
+  const w = document.createElement('div');
+  w.className = 'who';
+  w.textContent = 'กรอกในชื่อ ' + st.host;
+  $('who').appendChild(w);
+  $('last').textContent = st.last
+    ? 'ส่งล่าสุด ' + st.last.time + ' น.  ยอด ' + fmt(st.last.sales) + ' · Ads ' + fmt(st.last.ads) + ' · ออเดอร์ ' + fmt(st.last.orders)
+    : 'วันนี้ยังไม่ได้ส่งยอด';
+  $('today').textContent = st.today
+    ? 'วันนี้: ขาย ' + fmt(st.today.sales) + ' · Ads ' + fmt(st.today.ads) + ' · ออเดอร์ ' + fmt(st.today.orders) + ' (' + st.today.lives + ' รอบไลฟ์)'
+    : '';
+  if (st.last) {
+    $('sales').placeholder = 'ล่าสุด ' + fmt(st.last.sales);
+    $('ads').placeholder = 'ล่าสุด ' + fmt(st.last.ads);
+    $('orders').placeholder = 'ล่าสุด ' + fmt(st.last.orders);
+  }
+  $('newLive').checked = !st.last;
+}
+
+function setMode(m) {
+  mode = m;
+  $('mNew').classList.toggle('on', m === 'report');
+  $('mEdit').classList.toggle('on', m === 'edit');
+  $('send').textContent = m === 'edit' ? 'แก้รายงานล่าสุด' : 'ส่งยอด';
+}
+
+async function send() {
+  const v = { sales: $('sales').value.trim(), ads: $('ads').value.trim(), orders: $('orders').value.trim() };
+  if (!v.sales || !v.ads || !v.orders) { showResult('กรอกให้ครบทั้ง 3 ช่องก่อนนะครับ', false); return; }
+  $('send').disabled = true;
+  $('send').textContent = 'กำลังส่ง…';
+  try {
+    const out = await api(Object.assign({
+      liffAction: mode, newLive: $('newLive').checked,
+      nonce: Date.now() + '-' + Math.random().toString(36).slice(2, 10),
+    }, v));
+    if (!out.ok) {
+      showResult(out.message || 'ส่งไม่สำเร็จ', false);
+      return;
+    }
+    showResult(out.message, true);
+    if (out.host) render(out);
+    show($('formCard'), false);
+    show($('again'), true);
+    show($('close'), liff.isInClient());
+    // ส่งข้อความสรุปเข้ากลุ่มในชื่อพนักงาน ให้ทีมเห็น (ไม่กินโควตาข้อความของบอท)
+    if (out.share && liff.isInClient() && liff.isApiAvailable('sendMessages')) {
+      try { await liff.sendMessages([{ type: 'text', text: out.share }]); } catch (e) { console.log(e); }
+    }
+  } catch (e) {
+    showResult('ส่งไม่สำเร็จ เน็ตอาจหลุด ลองกดส่งอีกครั้ง\n(' + e + ')', false);
+  } finally {
+    $('send').disabled = false;
+    setMode(mode);
+  }
+}
+
+async function main() {
+  try {
+    await liff.init({ liffId: CONFIG.LIFF_ID });
+    if (!liff.isLoggedIn()) { liff.login(); return; }
+    idToken = liff.getIDToken() || '';
+    const st = await api({ liffAction: 'me' });
+    if (!st.ok) {
+      $('who').textContent = '';
+      showResult(st.message || 'เปิดฟอร์มไม่ได้', false);
+      show($('close'), liff.isInClient());
+      return;
+    }
+    render(st);
+    show($('formCard'), true);
+    $('sales').focus();
+  } catch (e) {
+    $('who').textContent = '';
+    showResult('เปิดฟอร์มไม่ได้: ' + (e && e.message ? e.message : e) +
+      '\nลองปิดแล้วกดปุ่มกรอกยอดในกลุ่มใหม่', false);
+  }
+}
+
+$('mNew').onclick = () => setMode('report');
+$('mEdit').onclick = () => setMode('edit');
+$('send').onclick = send;
+$('again').onclick = () => {
+  ['sales', 'ads', 'orders'].forEach((k) => { $(k).value = ''; });
+  $('newLive').checked = false;
+  setMode('report');
+  show($('result'), false);
+  show($('again'), false);
+  show($('formCard'), true);
+};
+$('close').onclick = () => liff.closeWindow();
+main();
+</script>
+</body>
+</html>
