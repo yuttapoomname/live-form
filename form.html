@@ -152,7 +152,7 @@ async function send() {
     show($('again'), true);
     show($('close'), liff.isInClient());
     // ส่งข้อความสรุปเข้ากลุ่มในชื่อพนักงาน ให้ทีมเห็น (ไม่กินโควตาข้อความของบอท)
-    if (out.share && liff.isInClient() && liff.isApiAvailable('sendMessages')) {
+    if (out.share && liff.isInClient()) {
       try { await liff.sendMessages([{ type: 'text', text: out.share }]); } catch (e) { console.log(e); }
     }
   } catch (e) {
